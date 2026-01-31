@@ -56,12 +56,12 @@ class FallbackSearcher:
             phrase_score = self._phrase_match_score(query_lower, doc_lower)
             position_score = self._position_based_score(query_lower, doc_lower)
             
-            # Weighted combination of scores
+            # Weighted combination of scores (fixed coefficients)
             relevance = (
-                exact_matches * 40 +      # Exact word matches (most important)
-                fuzzy_score * 25 +        # Similar words
-                phrase_score * 25 +       # Phrase matches
-                position_score * 10       # Position of matches
+                exact_matches * 0.40 +      # Exact word matches (most important) - 40%
+                fuzzy_score * 0.25 +        # Similar words - 25%
+                phrase_score * 0.25 +       # Phrase matches - 25%
+                position_score * 0.10       # Position of matches - 10%
             )
             
             relevance = min(100.0, max(0.0, relevance))

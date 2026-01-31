@@ -101,13 +101,23 @@ def main() -> int:
             logger.error("Command-line mode not implemented yet")
             return 1
         
-        # For now, just print a success message since GUI components will be implemented in Phase 2
-        print("Document Search Agent Phase 1 Setup Complete!")
-        print("Project structure created successfully.")
-        print("Configuration system initialized.")
-        print("Ready for Phase 2: MCP Server Foundation.")
-        logger.info("Application setup completed successfully")
-        return 0
+        # Import GUI components
+        from PyQt6.QtWidgets import QApplication
+        from desktop_app.ui.main_window import MainWindow
+        
+        # Create Qt application
+        app = QApplication(sys.argv)
+        app.setApplicationName("Document Search Agent")
+        app.setApplicationVersion("1.0.0")
+        app.setOrganizationName("Document Search Agent")
+        
+        # Create and show main window
+        logger.info("Initializing GUI...")
+        main_window = MainWindow()
+        
+        # Start event loop
+        logger.info("Starting GUI event loop...")
+        return app.exec()
             
     except KeyboardInterrupt:
         logger.info("Application interrupted by user")
