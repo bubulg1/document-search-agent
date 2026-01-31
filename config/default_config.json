@@ -1,0 +1,23 @@
+{
+    "llm": {
+        "model": "llama3.2",
+        "base_url": "http://localhost:11434",
+        "temperature": 0.3,
+        "max_tokens": 1000
+    },
+    "search": {
+        "supported_extensions": [".docx", ".pdf", ".pptx", ".txt", ".xlsx"],
+        "max_results": 50,
+        "relevance_threshold": 0.3
+    },
+    "ui": {
+        "default_directory": "",
+        "window_size": [800, 600],
+        "theme": "default"
+    },
+    "cache": {
+        "enabled": true,
+        "cache_dir": "./cache",
+        "max_age_days": 7
+    }
+}
