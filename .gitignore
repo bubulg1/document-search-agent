@@ -102,3 +102,10 @@ Thumbs.db
 # Document cache
 .document_cache/
 extracted_texts/
+cache/
+
+# Phase 3 LLM Integration cache and temporary files
+comprehensive_phase3_validation_report.json
+phase3_validation_report.json
+debug_*.py
+temp_*.py
