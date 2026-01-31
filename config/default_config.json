@@ -2,13 +2,20 @@
     "llm": {
         "model": "llama3.2",
         "base_url": "http://localhost:11434",
+        "timeout": 30,
         "temperature": 0.3,
-        "max_tokens": 1000
+        "max_tokens": 1000,
+        "retry_attempts": 3,
+        "retry_delay": 2
     },
     "search": {
-        "supported_extensions": [".docx", ".pdf", ".pptx", ".txt", ".xlsx"],
+        "supported_extensions": [".docx", ".pdf", ".pptx", ".txt", ".xlsx", ".md", ".py", ".js", ".html", ".xml"],
         "max_results": 50,
-        "relevance_threshold": 0.3
+        "relevance_threshold": 20,
+        "use_ai_ranking": true,
+        "fallback_to_text_search": true,
+        "max_text_length_for_llm": 3000,
+        "max_concurrent_llm_requests": 5
     },
     "ui": {
         "default_directory": "",
@@ -18,6 +25,7 @@
     "cache": {
         "enabled": true,
         "cache_dir": "./cache",
-        "max_age_days": 7
+        "max_age_days": 7,
+        "max_size_mb": 100
     }
 }

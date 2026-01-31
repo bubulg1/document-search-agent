@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "document-search-agent": {
+      "command": "python",
+      "args": [
+        "C:/Workspace.1/document-search-agent/Code/mcp_server/server.py"
+      ],
+      "env": {
+        "PYTHONPATH": "C:/Workspace.1/document-search-agent/Code"
+      }
+    }
+  }
+}

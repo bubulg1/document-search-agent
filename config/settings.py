@@ -25,6 +25,8 @@ class SearchConfig:
     chunk_overlap: int = 200
     similarity_threshold: float = 0.7
     enable_semantic_search: bool = True
+    max_concurrent_llm_requests: int = 3
+    max_text_length_for_llm: int = 3000
 
 
 @dataclass

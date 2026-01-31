@@ -1,0 +1,84 @@
+{
+  "validation_timestamp": "2026-01-31T17:57:09.770166",
+  "summary": {
+    "passed": 6,
+    "partial": 1,
+    "failed": 1,
+    "total": 8,
+    "success_rate": 75.0
+  },
+  "detailed_results": {
+    "ollama_connection": {
+      "status": "passed",
+      "details": [
+        "\u2705 Ollama server is reachable",
+        "\u26a0\ufe0f Llama3.2 not found, available: ['llama3.2:latest']",
+        "\u2705 Successfully made test request"
+      ]
+    },
+    "meaningful_scores": {
+      "status": "passed",
+      "details": [
+        "\u2705 High relevance document: 90.0/100 (expected 70-100)",
+        "\u2705 Medium relevance document (AI-related): 20.0/100 (expected 20-60)",
+        "\u2705 Low relevance document (unrelated): 0.0/100 (expected 0-30)",
+        "\u2705 Score accuracy: 3/3 tests passed"
+      ]
+    },
+    "fallback_search": {
+      "status": "passed",
+      "details": [
+        "\u2705 High relevance doc scored 100.0/100 (\u226570)",
+        "\u2705 Low relevance doc scored 0.0/100 (\u226430)",
+        "\u2705 Fallback search returned results"
+      ]
+    },
+    "caching_efficiency": {
+      "status": "partial",
+      "details": [
+        "\u2705 Cache cleared for testing",
+        "\u2705 Cache returned identical results",
+        "\u2705 Cache speedup: 99.9% faster (2.215s \u2192 0.002s)",
+        "\u26a0\ufe0f No cache hits recorded"
+      ]
+    },
+    "concurrent_processing": {
+      "status": "passed",
+      "details": [
+        "\u2705 Created 5 test documents",
+        "\u2705 Processed all 5 documents",
+        "\u2705 Concurrent efficiency: 39.6% faster than sequential",
+        "\u2705 Total processing time: 9.07s for 5 docs"
+      ]
+    },
+    "error_handling": {
+      "status": "passed",
+      "details": [
+        "\u2705 Gracefully handled nonexistent file",
+        "\u2705 Handled large document without crashing",
+        "\u2705 Handled empty document gracefully",
+        "\u2705 Error handling success rate: 100.0%"
+      ]
+    },
+    "integration_tests": {
+      "status": "passed",
+      "details": [
+        "\u2705 All 4 MCP tools available",
+        "\u2705 LLM client integrated",
+        "\u2705 Cache system integrated",
+        "\u2705 Fallback searcher integrated",
+        "\u2705 Integration completeness: 100.0%"
+      ]
+    },
+    "performance_requirements": {
+      "status": "failed",
+      "details": [
+        "\u274c Small text document: 2.12s (target: \u22642.0s)",
+        "\u2705 Medium text document: 2.33s (target: \u22643.0s)",
+        "\u2705 Large text document: 2.52s (target: \u22645.0s)",
+        "\u2705 Bulk processing: 1.91s per doc (target: \u22645.0s)",
+        "\u274c Performance success rate: 75.0%"
+      ]
+    }
+  }
+}
