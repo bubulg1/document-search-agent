@@ -185,33 +185,35 @@ class SearchTool:
             return self._create_empty_result(query, directory_path, start_time, errors)
     
     async def _analyze_with_llm(self, query: str, documents: List[Dict], max_results: int) -> List[Dict]:
-        """Analyze documents using LLM with caching."""
+        """Analyze documents using LLM with caching - fixed TaskGroup issue."""
         results = []
         
-        # Limit concurrent LLM requests
-        max_concurrent = getattr(settings.search, 'max_concurrent_llm_requests', 3)
-        semaphore = asyncio.Semaphore(max_concurrent)
-        
-        async def analyze_single_document(doc):
-            async with semaphore:
-                return await self._analyze_document_with_llm(query, doc)
-        
-        # Process documents concurrently
-        tasks = [analyze_single_document(doc) for doc in documents]
-        analysis_results = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        # Filter out exceptions and create results
-        for doc, analysis in zip(documents, analysis_results):
-            if isinstance(analysis, Exception):
-                self.logger.error(f"Document analysis failed: {analysis}")
+        # Process documents sequentially to avoid TaskGroup issues
+        for doc in documents:
+            try:
+                analysis = await self._analyze_document_with_llm(query, doc)
+                
+                if analysis:
+                    results.append(self._create_result_entry(doc, analysis))
+                else:
+                    # Fallback to text search for this document
+                    fallback_result = self.fallback_searcher.calculate_relevance(
+                        query, doc.get('text', ''), doc['file_path']
+                    )
+                    if fallback_result:
+                        results.append(self._create_result_entry(doc, fallback_result))
+                        
+            except Exception as e:
+                self.logger.error(f"Document analysis failed for {doc['file_name']}: {e}")
                 # Fallback to text search for this document
-                fallback_result = self.fallback_searcher.calculate_relevance(
-                    query, doc.get('text', ''), doc['file_path']
-                )
-                analysis = fallback_result
-            
-            if analysis:
-                results.append(self._create_result_entry(doc, analysis))
+                try:
+                    fallback_result = self.fallback_searcher.calculate_relevance(
+                        query, doc.get('text', ''), doc['file_path']
+                    )
+                    if fallback_result:
+                        results.append(self._create_result_entry(doc, fallback_result))
+                except Exception as fallback_error:
+                    self.logger.error(f"Fallback search also failed for {doc['file_name']}: {fallback_error}")
         
         return results
     

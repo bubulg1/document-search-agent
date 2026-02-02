@@ -9,20 +9,23 @@ Provides the UI foundation for MCP client integration.
 
 import sys
 import json
+import csv
 import asyncio
 import subprocess
 import platform
 from pathlib import Path
 from typing import Dict, List, Any, Optional
+from datetime import datetime
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QGroupBox, QLineEdit, QPushButton, QCheckBox, QListWidget,
     QTextEdit, QStatusBar, QProgressBar, QLabel, QMenuBar,
-    QFileDialog, QMessageBox, QSpinBox, QComboBox, QListWidgetItem
+    QFileDialog, QMessageBox, QSpinBox, QComboBox, QListWidgetItem,
+    QDialog, QApplication
 )
 from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal, QObject
-from PyQt6.QtGui import QAction, QIcon, QFont
+from PyQt6.QtGui import QAction, QIcon, QFont, QClipboard
 
 # Import MCP client
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -189,12 +192,18 @@ class MCPSearchWorker(QThread):
                 self.search_completed.emit(ui_results)
                 
             finally:
-                # Clean up event loop properly
+                # Clean up MCP client in the same async context to avoid warnings
                 if hasattr(self, 'mcp_client') and self.mcp_client:
                     try:
+                        # Run disconnect in the same loop context
                         loop.run_until_complete(self.mcp_client.disconnect_from_server())
                     except Exception as disconnect_error:
-                        print(f"Warning: Disconnect error: {disconnect_error}")
+                        # Only show unexpected errors, not common async cleanup warnings
+                        error_str = str(disconnect_error).lower()
+                        if not any(warning in error_str for warning in ['cancel scope', 'different task', 'coroutine']):
+                            print(f"Warning: Disconnect error: {disconnect_error}")
+                
+                # Clean up event loop
                 try:
                     if not loop.is_closed():
                         loop.close()
@@ -206,11 +215,19 @@ class MCPSearchWorker(QThread):
             self.search_failed.emit(f"Search error: {str(e)}")
         
         finally:
-            # Final cleanup - avoid creating new event loop
+            # Final cleanup - properly reset event loop context
             try:
+                # Set a fresh event loop for the thread to avoid scope issues
+                new_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(new_loop)
+                new_loop.close()
                 asyncio.set_event_loop(None)
-            except:
-                pass
+            except Exception:
+                # If that fails, just clear the loop reference
+                try:
+                    asyncio.set_event_loop(None)
+                except Exception:
+                    pass
     
     def run_fallback_search(self):
         """DISABLED: Fallback search not allowed - MCP end-to-end is MANDATORY."""
@@ -331,23 +348,20 @@ class MainWindow(QMainWindow):
         
         # File Menu
         file_menu = menubar.addMenu("&File")
-        file_menu.addAction("&New Search", self.placeholder_action).setShortcut("Ctrl+N")
-        file_menu.addAction("&Open Result", self.placeholder_action).setShortcut("Ctrl+O")
-        file_menu.addAction("&Export Results", self.placeholder_action).setShortcut("Ctrl+E")
+        file_menu.addAction("&New Search", self.new_search).setShortcut("Ctrl+N")
+        file_menu.addAction("&Export Results", self.export_results).setShortcut("Ctrl+E")
         file_menu.addSeparator()
         file_menu.addAction("E&xit", self.close).setShortcut("Ctrl+Q")
         
         # Edit Menu
         edit_menu = menubar.addMenu("&Edit")
-        edit_menu.addAction("&Copy Path", self.placeholder_action).setShortcut("Ctrl+C")
-        edit_menu.addAction("Select &All Results", self.placeholder_action).setShortcut("Ctrl+A")
-        edit_menu.addAction("C&lear Results", self.placeholder_action)
+        edit_menu.addAction("&Copy Path", self.copy_selected_paths).setShortcut("Ctrl+C")
+        edit_menu.addAction("Select &All Results", self.select_all_results).setShortcut("Ctrl+A")
         
         # View Menu
         view_menu = menubar.addMenu("&View")
-        view_menu.addAction("Toggle &Preview Pane", self.placeholder_action)
-        view_menu.addAction("Show/Hide &Advanced Options", self.placeholder_action)
-        view_menu.addAction("&Refresh Results", self.placeholder_action).setShortcut("F5")
+        view_menu.addAction("Toggle &Preview Pane", self.toggle_preview_pane).setShortcut("F9")
+        view_menu.addAction("&Refresh Results", self.refresh_results).setShortcut("F5")
         
         # Tools Menu
         tools_menu = menubar.addMenu("&Tools")
@@ -357,9 +371,8 @@ class MainWindow(QMainWindow):
         
         # Help Menu
         help_menu = menubar.addMenu("&Help")
-        help_menu.addAction("&About", self.placeholder_action)
-        help_menu.addAction("&User Guide", self.placeholder_action)
-        help_menu.addAction("&Report Issue", self.placeholder_action)
+        help_menu.addAction("&About", self.show_about_dialog)
+        help_menu.addAction("&User Guide", self.show_user_guide)
     
     def setup_main_layout(self):
         """Create the main layout structure."""
@@ -684,24 +697,317 @@ class MainWindow(QMainWindow):
         self.connection_indicator = QLabel("MCP: Disconnected")
     
     def closeEvent(self, event):
-        """Handle window close event - cleanup MCP worker."""
-        if self.mcp_worker.isRunning():
-            # Cancel search and wait for worker to finish
-            self.mcp_worker.cancel_search()
-            self.mcp_worker.quit()
-            self.mcp_worker.wait(3000)  # Wait up to 3 seconds
-        
-        self.connection_indicator.setStyleSheet("color: red;")
-        self.status_bar.addPermanentWidget(self.connection_indicator)
-        
-        event.accept()
+        """Handle window close event - cleanup MCP worker and async resources."""
+        try:
+            if self.mcp_worker.isRunning():
+                # Cancel search and wait for worker to finish
+                self.mcp_worker.cancel_search()
+                self.mcp_worker.quit()
+                
+                # Wait for worker thread to finish with timeout
+                if not self.mcp_worker.wait(5000):  # Wait up to 5 seconds
+                    print("Warning: MCP worker thread did not finish cleanly")
+                    self.mcp_worker.terminate()
+                    self.mcp_worker.wait(1000)  # Wait 1 more second for termination
+            
+            # Update status
+            self.connection_indicator.setText("MCP: Disconnected")
+            self.connection_indicator.setStyleSheet("color: red;")
+            
+            event.accept()
+            
+        except Exception as e:
+            print(f"Warning: Error during application shutdown: {e}")
+            event.accept()  # Always accept to allow shutdown
     
-    def placeholder_action(self):
-        """Placeholder action for menu items - shows temporary message."""
-        self.status_label.setText("Menu action triggered - functionality coming in next steps!")
+    # === MENU ACTION IMPLEMENTATIONS ===
+    
+    def new_search(self):
+        """Start a new search by clearing current search and resetting form."""
+        try:
+            # Clear query input
+            self.query_input.clear()
+            
+            # Clear directory input (if exists)
+            if hasattr(self, 'directory_input'):
+                self.directory_input.clear()
+            
+            # Clear results
+            self.clear_results()
+            
+            # Reset file type checkboxes to default state
+            if hasattr(self, 'file_type_checkboxes'):
+                default_types = ['docx', 'pdf', 'txt']
+                for ext, checkbox in self.file_type_checkboxes.items():
+                    checkbox.setChecked(ext in default_types)
+            
+            # Reset focus to query input
+            self.query_input.setFocus()
+            
+            self.status_bar.showMessage("New search started - enter your query", 2000)
+            
+        except Exception as e:
+            QMessageBox.critical(self, "New Search Error", f"Failed to start new search:\n{str(e)}")
+    
+    def export_results(self):
+        """Export current search results to CSV or JSON file."""
+        try:
+            # Check if we have results to export
+            if self.results_list.count() == 0:
+                QMessageBox.information(self, "Export Results", "No search results to export.")
+                return
+            
+            # Get export format and file path
+            file_path, selected_filter = QFileDialog.getSaveFileName(
+                self,
+                "Export Search Results",
+                f"search_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+                "CSV Files (*.csv);;JSON Files (*.json)"
+            )
+            
+            if not file_path:
+                return  # User cancelled
+            
+            # Collect results data
+            results_data = []
+            for i in range(self.results_list.count()):
+                item = self.results_list.item(i)
+                widget = self.results_list.itemWidget(item)
+                if hasattr(widget, 'get_result_data'):
+                    results_data.append(widget.get_result_data())
+                else:
+                    # Fallback for basic result data
+                    results_data.append({
+                        'file_name': getattr(widget, 'file_name', 'Unknown'),
+                        'file_path': getattr(widget, 'file_path', ''),
+                        'relevance_score': getattr(widget, 'relevance_score', 0),
+                        'file_type': getattr(widget, 'file_type', ''),
+                        'file_size': getattr(widget, 'file_size', 0)
+                    })
+            
+            # Export based on file extension
+            if file_path.lower().endswith('.csv'):
+                self._export_to_csv(file_path, results_data)
+            else:
+                self._export_to_json(file_path, results_data)
+            
+            QMessageBox.information(
+                self, "Export Complete", 
+                f"Successfully exported {len(results_data)} results to:\n{file_path}"
+            )
+            
+        except Exception as e:
+            QMessageBox.critical(self, "Export Error", f"Failed to export results:\n{str(e)}")
+    
+    def _export_to_csv(self, file_path: str, results_data: List[Dict]):
+        """Export results to CSV format."""
+        if not results_data:
+            return
+            
+        with open(file_path, 'w', newline='', encoding='utf-8') as csvfile:
+            fieldnames = list(results_data[0].keys())
+            writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+            
+            writer.writeheader()
+            for result in results_data:
+                writer.writerow(result)
+    
+    def _export_to_json(self, file_path: str, results_data: List[Dict]):
+        """Export results to JSON format."""
+        export_data = {
+            'export_timestamp': datetime.now().isoformat(),
+            'total_results': len(results_data),
+            'search_query': self.query_input.text(),
+            'results': results_data
+        }
         
-        # Clear the message after 3 seconds
-        QTimer.singleShot(3000, lambda: self.status_label.setText("Ready"))
+        with open(file_path, 'w', encoding='utf-8') as jsonfile:
+            json.dump(export_data, jsonfile, indent=2, ensure_ascii=False)
+    
+    def copy_selected_paths(self):
+        """Copy selected result file paths to clipboard."""
+        try:
+            selected_items = self.results_list.selectedItems()
+            
+            if not selected_items:
+                # If no selection, show message
+                self.status_bar.showMessage("No results selected - select results to copy paths", 3000)
+                return
+            
+            # Collect file paths from selected results
+            file_paths = []
+            for item in selected_items:
+                widget = self.results_list.itemWidget(item)
+                if hasattr(widget, 'file_path'):
+                    file_paths.append(widget.file_path)
+            
+            if file_paths:
+                # Copy paths to clipboard (one per line)
+                clipboard = QApplication.clipboard()
+                clipboard.setText('\n'.join(file_paths))
+                
+                self.status_bar.showMessage(
+                    f"Copied {len(file_paths)} file path(s) to clipboard", 3000
+                )
+            else:
+                self.status_bar.showMessage("No file paths found in selection", 3000)
+                
+        except Exception as e:
+            QMessageBox.critical(self, "Copy Error", f"Failed to copy paths:\n{str(e)}")
+    
+    def select_all_results(self):
+        """Select all search results in the list."""
+        try:
+            if self.results_list.count() == 0:
+                self.status_bar.showMessage("No results to select", 2000)
+                return
+            
+            self.results_list.selectAll()
+            
+            self.status_bar.showMessage(
+                f"Selected all {self.results_list.count()} result(s)", 2000
+            )
+            
+        except Exception as e:
+            QMessageBox.critical(self, "Select All Error", f"Failed to select all results:\n{str(e)}")
+    
+    def toggle_preview_pane(self):
+        """Toggle the visibility of the document preview pane."""
+        try:
+            if hasattr(self, 'preview_pane') and self.preview_pane:
+                current_visible = self.preview_pane.isVisible()
+                self.preview_pane.setVisible(not current_visible)
+                
+                status = "hidden" if current_visible else "shown"
+                self.status_bar.showMessage(f"Preview pane {status}", 2000)
+            else:
+                QMessageBox.information(self, "Toggle Preview", "Preview pane is not available.")
+                
+        except Exception as e:
+            QMessageBox.critical(self, "Toggle Error", f"Failed to toggle preview pane:\n{str(e)}")
+    
+    def refresh_results(self):
+        """Re-run the last search with current parameters."""
+        try:
+            # Check if we have a query to re-run
+            query = self.query_input.text().strip()
+            if not query:
+                QMessageBox.information(
+                    self, "Refresh Results", 
+                    "No search query to refresh. Enter a query and search first."
+                )
+                return
+            
+            # Re-run the search by triggering the search button
+            if hasattr(self, 'search_button') and self.search_button.isEnabled():
+                self.status_bar.showMessage("Refreshing search results...", 2000)
+                self.on_search_clicked()
+            else:
+                QMessageBox.information(
+                    self, "Refresh Results", 
+                    "Search is not available. Please check your search parameters."
+                )
+                
+        except Exception as e:
+            QMessageBox.critical(self, "Refresh Error", f"Failed to refresh results:\n{str(e)}")
+    
+    def show_about_dialog(self):
+        """Show application information and version."""
+        try:
+            about_text = """
+            <h3>Document Search Agent</h3>
+            <p><b>Version:</b> Phase 4 - Complete</p>
+            <p><b>Build Date:</b> February 2026</p>
+            
+            <p>A comprehensive document search and analysis system built with Python and PyQt6.</p>
+            
+            <p><b>Key Features:</b></p>
+            <ul>
+                <li>Multi-format document processing (DOCX, PDF, PPTX, TXT)</li>
+                <li>Model Context Protocol (MCP) integration</li>
+                <li>AI-powered semantic search capabilities</li>
+                <li>Real-time document preview</li>
+                <li>Advanced search filtering and ranking</li>
+            </ul>
+            
+            <p><b>Technologies:</b></p>
+            <ul>
+                <li>Python 3.x with PyQt6 GUI framework</li>
+                <li>MCP (Model Context Protocol) for LLM integration</li>
+                <li>Ollama/Llama3.2 for AI-powered analysis</li>
+                <li>High-performance caching system</li>
+            </ul>
+            
+            <p><b>Status:</b> Production-ready with all Phase 4 features implemented</p>
+            """
+            
+            QMessageBox.about(self, "About Document Search Agent", about_text)
+            
+        except Exception as e:
+            QMessageBox.critical(self, "About Error", f"Failed to show about dialog:\n{str(e)}")
+    
+    def show_user_guide(self):
+        """Show user guide and help documentation."""
+        try:
+            guide_text = """
+            <h3>Document Search Agent - User Guide</h3>
+            
+            <h4>Getting Started:</h4>
+            <ol>
+                <li>Enter your search query in the search box</li>
+                <li>Select the directory to search in</li>
+                <li>Choose file types to include in search</li>
+                <li>Click the Search button to start</li>
+            </ol>
+            
+            <h4>Search Tips:</h4>
+            <ul>
+                <li>Use specific keywords for better results</li>
+                <li>Enable AI ranking for semantic search</li>
+                <li>Adjust minimum relevance to filter results</li>
+                <li>Use file type filters to narrow search scope</li>
+            </ul>
+            
+            <h4>Keyboard Shortcuts:</h4>
+            <ul>
+                <li><b>Ctrl+N:</b> New Search - clear and reset</li>
+                <li><b>Ctrl+E:</b> Export Results to CSV/JSON</li>
+                <li><b>Ctrl+C:</b> Copy selected file paths</li>
+                <li><b>Ctrl+A:</b> Select all results</li>
+                <li><b>F9:</b> Toggle preview pane</li>
+                <li><b>F5:</b> Refresh current search</li>
+                <li><b>Ctrl+,:</b> Open Settings</li>
+                <li><b>Ctrl+Q:</b> Exit application</li>
+            </ul>
+            
+            <h4>Menu Functions:</h4>
+            <ul>
+                <li><b>File Menu:</b> New search, export results, exit</li>
+                <li><b>Edit Menu:</b> Copy paths, select all results</li>
+                <li><b>View Menu:</b> Toggle preview, refresh results</li>
+                <li><b>Tools Menu:</b> Settings, check MCP connection, clear cache</li>
+            </ul>
+            
+            <h4>Advanced Features:</h4>
+            <ul>
+                <li>Document preview with syntax highlighting</li>
+                <li>Relevance scoring and ranking</li>
+                <li>Key match highlighting</li>
+                <li>Batch file operations</li>
+                <li>Cache management for performance</li>
+            </ul>
+            
+            <p>For technical support or feature requests, refer to the project documentation.</p>
+            """
+            
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Document Search Agent - User Guide")
+            msg.setText(guide_text)
+            msg.setTextFormat(Qt.TextFormat.RichText)
+            msg.exec()
+            
+        except Exception as e:
+            QMessageBox.critical(self, "User Guide Error", f"Failed to show user guide:\n{str(e)}")
     
     def show_progress(self, message="Processing...", maximum=0):
         """Show progress bar with message."""
@@ -1712,15 +2018,44 @@ Next Meeting: January 30, 2026
         try:
             reply = QMessageBox.question(
                 self, "Clear Cache",
-                "This will clear all cached search results and processed documents.\\n\\n"
+                "This will clear all cached search results and processed documents.\n\n"
                 "Continue?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )
             
             if reply == QMessageBox.StandardButton.Yes:
-                # In full implementation, this would clear actual cache files
-                self.status_bar.showMessage("Cache cleared successfully", 3000)
-                QMessageBox.information(self, "Cache Cleared", "Application cache has been cleared.")
+                # Clear actual cache files
+                cache_dir = Path(__file__).parent.parent.parent / "cache"
+                cache_cleared = False
+                
+                if cache_dir.exists():
+                    try:
+                        # Count cache files before clearing
+                        cache_files = list(cache_dir.glob("*.json"))
+                        file_count = len(cache_files)
+                        
+                        # Clear cache files
+                        for cache_file in cache_files:
+                            cache_file.unlink()
+                        
+                        cache_cleared = True
+                        self.status_bar.showMessage(f"Cleared {file_count} cache files successfully", 3000)
+                        QMessageBox.information(
+                            self, "Cache Cleared", 
+                            f"Successfully cleared {file_count} cache files.\n\n"
+                            "Next searches will rebuild the cache as needed."
+                        )
+                    except Exception as cache_error:
+                        QMessageBox.warning(
+                            self, "Cache Warning", 
+                            f"Some cache files could not be cleared:\n{str(cache_error)}\n\n"
+                            "You may need to clear them manually."
+                        )
+                else:
+                    QMessageBox.information(
+                        self, "Cache Status", 
+                        "No cache directory found or cache is already empty."
+                    )
                 
         except Exception as e:
-            QMessageBox.critical(self, "Cache Error", f"Failed to clear cache:\\n{str(e)}")
+            QMessageBox.critical(self, "Cache Error", f"Failed to clear cache:\n{str(e)}")

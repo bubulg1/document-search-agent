@@ -1,6 +1,7 @@
 """MCP Server for Document Search Agent."""
 
 import asyncio
+import json
 import logging
 import os
 from pathlib import Path
@@ -10,14 +11,18 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 import mcp.types as types
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
 from config.settings import settings
-from .document_processors.docx_processor import DocxProcessor
-from .document_processors.pdf_processor import PdfProcessor
-from .document_processors.pptx_processor import PptxProcessor
-from .document_processors.txt_processor import TxtProcessor
-from .tools.document_discovery import DocumentDiscoveryTool
-from .tools.text_extraction import TextExtractionTool
-from .tools.search_tools import SearchTool
+from mcp_server.document_processors.docx_processor import DocxProcessor
+from mcp_server.document_processors.pdf_processor import PdfProcessor
+from mcp_server.document_processors.pptx_processor import PptxProcessor
+from mcp_server.document_processors.txt_processor import TxtProcessor
+from mcp_server.tools.document_discovery import DocumentDiscoveryTool
+from mcp_server.tools.text_extraction import TextExtractionTool
+from mcp_server.tools.search_tools import SearchTool
 
 
 class DocumentSearchMCPServer:
@@ -242,7 +247,7 @@ class DocumentSearchMCPServer:
                     )
                     return [types.TextContent(
                         type="text",
-                        text=str(result)
+                        text=json.dumps({"documents": result})
                     )]
                 
                 elif name == "extract_text_content":
@@ -252,7 +257,7 @@ class DocumentSearchMCPServer:
                     )
                     return [types.TextContent(
                         type="text",
-                        text=str(result)
+                        text=json.dumps(result)
                     )]
                 
                 elif name == "search_documents":
@@ -265,7 +270,7 @@ class DocumentSearchMCPServer:
                     )
                     return [types.TextContent(
                         type="text",
-                        text=str(result)
+                        text=json.dumps(result)
                     )]
                 
                 elif name == "analyze_document_relevance":
@@ -275,7 +280,7 @@ class DocumentSearchMCPServer:
                     )
                     return [types.TextContent(
                         type="text",
-                        text=str(result)
+                        text=json.dumps(result)
                     )]
                 
                 elif name == "generate_document_summary":
@@ -285,7 +290,7 @@ class DocumentSearchMCPServer:
                     )
                     return [types.TextContent(
                         type="text",
-                        text=str(result)
+                        text=json.dumps(result)
                     )]
                 
                 elif name == "extract_document_keywords":
@@ -294,7 +299,7 @@ class DocumentSearchMCPServer:
                     )
                     return [types.TextContent(
                         type="text",
-                        text=str(result)
+                        text=json.dumps(result)
                     )]
                 
                 else:
@@ -304,7 +309,7 @@ class DocumentSearchMCPServer:
                 self.logger.error(f"Error in tool {name}: {e}")
                 return [types.TextContent(
                     type="text",
-                    text=f"Error: {str(e)}"
+                    text=json.dumps({"error": str(e), "success": False})
                 )]
         
         self.logger.info("Registered all MCP tools")
@@ -339,3 +344,8 @@ async def main():
 def run_server():
     """Run the server synchronously."""
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    """Entry point when run directly."""
+    run_server()
