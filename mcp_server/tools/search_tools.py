@@ -67,6 +67,7 @@ class SearchTool:
         query: str,
         directory_path: str,
         file_types: List[str] = None,
+        include_subdirs: bool = True,
         max_results: int = 50,
         use_ai_ranking: bool = True
     ) -> Dict[str, Any]:
@@ -77,6 +78,7 @@ class SearchTool:
             query: Search query string
             directory_path: Directory to search
             file_types: File extensions to include
+            include_subdirs: Whether to search subdirectories recursively
             max_results: Maximum results to return
             use_ai_ranking: Use LLM for relevance scoring
             
@@ -114,7 +116,7 @@ class SearchTool:
             
             # Step 1: Discover documents
             documents = await self.discovery_tool.discover_documents(
-                directory_path, file_types, max_depth=10
+                directory_path, file_types, include_subdirs, max_depth=10
             )
             
             if not documents:

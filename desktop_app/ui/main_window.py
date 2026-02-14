@@ -37,6 +37,9 @@ from llm_integration.fallback_search import FallbackSearcher
 # Import custom result item widget and settings dialog
 from .result_item import ResultItemWidget
 from .settings_dialog import SettingsDialog
+from .conversation_panel import ConversationPanel
+from .conversation_panel import ConversationPanel
+from .conversation_panel import ConversationPanel
 
 
 class MCPSearchWorker(QThread):
@@ -60,7 +63,7 @@ class MCPSearchWorker(QThread):
         self.is_cancelled = False
     
     def setup_search(self, query: str, directory: str, file_types: List[str], 
-                    max_results: int, use_ai: bool, min_relevance: int):
+                    max_results: int, use_ai: bool, min_relevance: int, include_subdirs: bool = True):
         """Setup search parameters."""
         self.search_params = {
             'query': query,
@@ -68,7 +71,8 @@ class MCPSearchWorker(QThread):
             'file_types': file_types,
             'max_results': max_results,
             'use_ai': use_ai,
-            'min_relevance': min_relevance
+            'min_relevance': min_relevance,
+            'include_subdirs': include_subdirs
         }
         self.is_cancelled = False
     
@@ -121,7 +125,8 @@ class MCPSearchWorker(QThread):
                 discover_result = loop.run_until_complete(
                     self.mcp_client.discover_documents(
                         self.search_params['directory'],
-                        [ft.lower() for ft in self.search_params['file_types']]  # Convert to lowercase
+                        [ft.lower() for ft in self.search_params['file_types']],  # Convert to lowercase
+                        include_subdirs=self.search_params.get('include_subdirs', True)
                     )
                 )
                 
@@ -148,7 +153,8 @@ class MCPSearchWorker(QThread):
                         directory_path=self.search_params['directory'],
                         file_types=[ft.lower() for ft in self.search_params['file_types']],
                         max_results=self.search_params['max_results'],
-                        use_ai_ranking=self.search_params['use_ai']
+                        use_ai_ranking=self.search_params['use_ai'],
+                        include_subdirs=self.search_params.get('include_subdirs', True)
                     )
                 )
                 
@@ -321,6 +327,7 @@ class MainWindow(QMainWindow):
         
         # Initialize state
         self.current_preview_file_path = None
+        self.conversation_mode = True  # Default to conversational mode
         
         # MCP worker thread setup
         self.mcp_worker = MCPSearchWorker(self)
@@ -362,6 +369,12 @@ class MainWindow(QMainWindow):
         view_menu = menubar.addMenu("&View")
         view_menu.addAction("Toggle &Preview Pane", self.toggle_preview_pane).setShortcut("F9")
         view_menu.addAction("&Refresh Results", self.refresh_results).setShortcut("F5")
+        view_menu.addSeparator()
+        self.conversation_mode_action = view_menu.addAction("Switch to Traditional Mode", self.toggle_interface_mode)
+        self.conversation_mode_action.setShortcut("Ctrl+T")
+        view_menu.addSeparator()
+        self.conversation_mode_action = view_menu.addAction("Switch to Traditional Mode", self.toggle_interface_mode)
+        self.conversation_mode_action.setShortcut("Ctrl+T")
         
         # Tools Menu
         tools_menu = menubar.addMenu("&Tools")
@@ -375,23 +388,152 @@ class MainWindow(QMainWindow):
         help_menu.addAction("&User Guide", self.show_user_guide)
     
     def setup_main_layout(self):
-        """Create the main layout structure."""
+        """Create the main layout structure with both traditional and conversational interfaces."""
         # Central widget
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         
         # Main vertical layout
         main_layout = QVBoxLayout(central_widget)
-        main_layout.setSpacing(10)
-        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(0)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        
+        # Create both interfaces
+        self.setup_traditional_interface(main_layout)
+        self.setup_conversational_interface(main_layout)
+        
+        # Show appropriate interface based on mode
+        self.update_interface_visibility()
+        
+    def setup_traditional_interface(self, parent_layout):
+        """Setup the traditional search interface."""
+        # Container for traditional interface
+        self.traditional_container = QWidget()
+        traditional_layout = QVBoxLayout(self.traditional_container)
+        traditional_layout.setSpacing(10)
+        traditional_layout.setContentsMargins(10, 10, 10, 10)
         
         # Search Panel
         self.search_panel = self.create_search_panel()
-        main_layout.addWidget(self.search_panel)
+        traditional_layout.addWidget(self.search_panel)
         
         # Results Panel
         self.results_panel = self.create_results_panel()
-        main_layout.addWidget(self.results_panel, 1)  # Takes remaining space
+        traditional_layout.addWidget(self.results_panel, 1)  # Takes remaining space
+        
+        parent_layout.addWidget(self.traditional_container)
+        
+    def setup_conversational_interface(self, parent_layout):
+        """Setup the conversational chat interface."""
+        # Create conversation panel
+        self.conversation_panel = ConversationPanel()
+        
+        # Connect conversation panel signals
+        self.conversation_panel.search_requested.connect(self.on_conversational_search)
+        self.conversation_panel.document_opened.connect(self.open_document_by_path)
+        
+        parent_layout.addWidget(self.conversation_panel)
+        
+    def update_interface_visibility(self):
+        """Update interface visibility based on current mode."""
+        self.traditional_container.setVisible(not self.conversation_mode)
+        self.conversation_panel.setVisible(self.conversation_mode)
+        
+        # Update window title
+        if self.conversation_mode:
+            self.setWindowTitle("Document Search Agent - Conversational Mode")
+        else:
+            self.setWindowTitle("Document Search Agent - Traditional Mode")
+            
+        # Update menu text
+        if hasattr(self, 'conversation_mode_action'):
+            if self.conversation_mode:
+                self.conversation_mode_action.setText("Switch to Traditional Mode")
+            else:
+                self.conversation_mode_action.setText("Switch to Conversational Mode")
+                
+    def toggle_interface_mode(self):
+        """Toggle between conversational and traditional interface modes."""
+        self.conversation_mode = not self.conversation_mode
+        self.update_interface_visibility()
+        
+    def on_conversational_search(self, query: str):
+        """Handle search request from conversational interface."""
+        # First, show AI response acknowledging the search
+        self.conversation_panel.add_ai_response(
+            f"I'll search for documents matching: \"{query}\". Let me analyze your request and find the best matches...",
+            typing_delay=True
+        )
+        
+        # Parse the query using our Phase 5 Step 1 intent understanding
+        self.perform_intelligent_search(query)
+        
+    def perform_intelligent_search(self, natural_query: str):
+        """Perform search using query intent understanding and MCP."""
+        try:
+            # Get directory and file types from conversation panel if in conversational mode
+            if self.conversation_mode and hasattr(self, 'conversation_panel'):
+                directory = self.conversation_panel.get_search_directory()
+                file_types = self.conversation_panel.get_selected_file_types()
+                include_subdirs = self.conversation_panel.get_include_subdirectories()
+                if not file_types:  # Fallback if no types selected
+                    file_types = ["DOCX", "PDF", "PPTX", "TXT"]
+            else:
+                directory = str(Path.cwd())  # Default fallback
+                file_types = ["DOCX", "PDF", "PPTX", "TXT"]  # Default types
+                include_subdirs = True  # Default: include subdirectories
+                
+            print(f"DEBUG: Starting search for query: '{natural_query}' in directory: '{directory}'")
+            print(f"DEBUG: File types: {file_types}")
+            print(f"DEBUG: Include subdirectories: {include_subdirs}")
+            
+            # Setup search parameters for MCP worker
+            self.mcp_worker.setup_search(
+                query=natural_query,
+                directory=directory,
+                file_types=file_types,
+                max_results=50,
+                use_ai=True,
+                min_relevance=20,
+                include_subdirs=include_subdirs
+            )
+            
+            # Start search in background thread
+            self.mcp_worker.start()
+            
+        except Exception as e:
+            print(f"DEBUG: Search setup error: {str(e)}")
+            error_msg = f"I encountered an error while setting up the search: {str(e)}"
+            if self.conversation_mode:
+                self.conversation_panel.add_ai_response(error_msg)
+            else:
+                # Traditional mode error handling
+                self.show_error_message(error_msg)
+            
+    def open_document_by_path(self, file_path: str):
+        """Open document at given path (for conversation panel)."""
+        try:
+            if Path(file_path).exists():
+                if platform.system() == "Windows":
+                    subprocess.run(["start", "", file_path], shell=True, check=True)
+                elif platform.system() == "Darwin":  # macOS
+                    subprocess.run(["open", file_path], check=True)
+                else:  # Linux and others
+                    subprocess.run(["xdg-open", file_path], check=True)
+                    
+                # Add AI response about opening the document
+                filename = Path(file_path).name
+                self.conversation_panel.add_ai_response(
+                    f"✅ I've opened \"{filename}\" in your default application. Is there anything else you'd like to know about your documents?"
+                )
+            else:
+                self.conversation_panel.add_ai_response(
+                    f"❌ Sorry, I couldn't find the file at: {file_path}. It may have been moved or deleted."
+                )
+        except Exception as e:
+            self.conversation_panel.add_ai_response(
+                f"❌ I encountered an error trying to open the document: {str(e)}"
+            )
     
     def create_search_panel(self):
         """Create the search panel with input controls."""
@@ -1201,6 +1343,19 @@ class MainWindow(QMainWindow):
     
     def on_mcp_search_completed(self, results: List[Dict[str, Any]]):
         """Handle MCP search completion with results."""
+        # Handle conversational mode differently
+        if self.conversation_mode:
+            # Show results in conversation panel
+            if results:
+                query = getattr(self.mcp_worker, 'search_params', {}).get('query', 'your search')
+                self.conversation_panel.show_search_results(results, query)
+            else:
+                self.conversation_panel.add_ai_response(
+                    "I didn't find any documents matching your query. Try rephrasing your search or checking a different directory."
+                )
+            return
+            
+        # Traditional mode handling
         # Re-enable controls
         self.search_button.setText("🔍 Search")
         self.search_button.setEnabled(True)
@@ -1227,6 +1382,30 @@ class MainWindow(QMainWindow):
     
     def on_mcp_search_failed(self, error_message: str):
         """Handle MCP search failure."""
+        print(f"DEBUG: MCP search failed: {error_message}")
+        
+        # Handle conversational mode differently
+        if self.conversation_mode:
+            # Show error in conversation panel with error handling
+            try:
+                # Try simple fallback search first
+                if "Invalid request parameters" in error_message:
+                    fallback_msg = "I'm having trouble connecting to the document search engine right now. This might be because:\n\n• The search service needs to be started\n• There are no documents in the current directory\n• The search parameters need adjustment\n\nTry switching to Traditional Mode (View → Switch to Traditional Mode) or check that you have some documents in your workspace folder."
+                    self.conversation_panel.add_ai_response(fallback_msg)
+                else:
+                    friendly_error = self.get_friendly_error_message(error_message)
+                    print(f"DEBUG: Showing friendly error: {friendly_error}")
+                    self.conversation_panel.add_ai_response(friendly_error)
+            except Exception as e:
+                print(f"Error showing conversational error message: {e}")
+                # Fallback: show simple error message
+                try:
+                    self.conversation_panel.add_ai_response("I'm sorry, I encountered an issue while searching. Please try again or switch to Traditional Mode.")
+                except Exception:
+                    pass  # If even this fails, just ignore
+            return
+            
+        # Traditional mode handling
         # Re-enable controls
         self.search_button.setText("🔍 Search")
         self.search_button.setEnabled(True)
@@ -1259,6 +1438,37 @@ class MainWindow(QMainWindow):
             )
             
             print(f"❌ MCP Search failed: {error_message}")
+            
+    def get_friendly_error_message(self, error_message: str) -> str:
+        """Convert technical error messages to user-friendly conversational responses."""
+        error_lower = error_message.lower()
+        
+        if "mcp unavailable" in error_lower or "connection" in error_lower:
+            return (
+                "I'm having trouble connecting to the search service. "
+                "This might be due to a temporary issue. Please try again in a moment, "
+                "or try switching to Traditional Mode from the View menu."
+            )
+        elif "no results" in error_lower or "not found" in error_lower:
+            return (
+                "I couldn't find any documents matching your search. "
+                "Try rephrasing your query or checking if you're looking in the right directory."
+            )
+        elif "permission" in error_lower or "access" in error_lower:
+            return (
+                "I don't have permission to search in that directory. "
+                "Please make sure you have the necessary access rights or try a different folder."
+            )
+        elif "timeout" in error_lower:
+            return (
+                "The search is taking longer than expected. "
+                "This might happen with very large directories. Try narrowing your search or increasing the timeout."
+            )
+        else:
+            return (
+                f"I encountered an unexpected error during the search: {error_message}. "
+                "Please try again or contact support if the problem persists."
+            )
     
     def on_mcp_search_cancelled(self):
         """Handle MCP search cancellation."""

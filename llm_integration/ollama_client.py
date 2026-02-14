@@ -60,8 +60,22 @@ class OllamaClient:
             
             self.logger.debug(f"Ollama server responded in {server_check_time:.3f}s")
             
+            # Handle both dict and object response formats
+            if isinstance(response, dict):
+                models_data = response.get('models', [])
+            else:
+                models_data = getattr(response, 'models', [])
+            
             # Check if our specific model is available
-            available_models = [model.model for model in response.models]
+            available_models = []
+            for model in models_data:
+                if isinstance(model, dict):
+                    model_name = model.get('model', model.get('name', ''))
+                else:
+                    model_name = getattr(model, 'model', getattr(model, 'name', ''))
+                if model_name:
+                    available_models.append(model_name)
+            
             model_available = any(self.model in model_name for model_name in available_models)
             
             if model_available:
@@ -86,6 +100,37 @@ class OllamaClient:
         except Exception as e:
             self.logger.error(f"Failed to get available models: {e}")
             return []
+    
+    async def generate_response(self, prompt: str, temperature: float = 0.3, max_tokens: int = 1000, system_prompt: str = None) -> Dict[str, Any]:
+        """
+        Generate response from LLM with structured return format.
+        
+        Args:
+            prompt: The user prompt
+            temperature: Sampling temperature
+            max_tokens: Maximum tokens to generate
+            system_prompt: Optional system prompt
+            
+        Returns:
+            Dict with 'success', 'content', and optional 'error' keys
+        """
+        try:
+            response = await self._make_request(prompt, system_prompt)
+            if response:
+                return {
+                    "success": True,
+                    "content": response
+                }
+            else:
+                return {
+                    "success": False,
+                    "error": "LLM request failed"
+                }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": str(e)
+            }
     
     async def _make_request(self, prompt: str, system_prompt: str = None) -> Optional[str]:
         """

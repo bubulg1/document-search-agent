@@ -23,6 +23,9 @@ from mcp_server.document_processors.txt_processor import TxtProcessor
 from mcp_server.tools.document_discovery import DocumentDiscoveryTool
 from mcp_server.tools.text_extraction import TextExtractionTool
 from mcp_server.tools.search_tools import SearchTool
+from mcp_server.tools.query_intent_tool import QueryIntentTool
+from llm_integration.semantic_search import get_semantic_search_engine
+from llm_integration.semantic_search import get_semantic_search_engine
 
 
 class DocumentSearchMCPServer:
@@ -52,11 +55,16 @@ class DocumentSearchMCPServer:
         self.discovery_tool = DocumentDiscoveryTool()
         self.extraction_tool = TextExtractionTool(self.processors)
         self.search_tool = SearchTool(self.discovery_tool, self.extraction_tool)
+        self.query_intent_tool = QueryIntentTool()
+        
+        # Initialize semantic search engine
+        self.semantic_engine = get_semantic_search_engine()
         
         # Register tools with MCP
         self._register_tools()
         
         self.logger.info("DocumentSearchMCPServer initialized")
+        self.logger.info("Registered all MCP tools")
     
     def _setup_logging(self):
         """Setup logging configuration."""
@@ -100,11 +108,13 @@ class DocumentSearchMCPServer:
     def _register_tools(self):
         """Register all MCP tools with the server."""
         
+        self.logger.info("Starting MCP tool registration...")
+        
         # Register discover_documents tool
         @self.server.list_tools()
         async def list_tools() -> List[types.Tool]:
             """List available tools."""
-            return [
+            tools = [
                 types.Tool(
                     name="discover_documents",
                     description="Discover documents in directory recursively",
@@ -119,6 +129,11 @@ class DocumentSearchMCPServer:
                                 "type": "array",
                                 "items": {"type": "string"},
                                 "description": "List of file extensions to include"
+                            },
+                            "include_subdirs": {
+                                "type": "boolean",
+                                "description": "Whether to search subdirectories recursively",
+                                "default": True
                             },
                             "max_depth": {
                                 "type": "integer",
@@ -166,6 +181,11 @@ class DocumentSearchMCPServer:
                                 "type": "array",
                                 "items": {"type": "string"},
                                 "description": "File extensions to include"
+                            },
+                            "include_subdirs": {
+                                "type": "boolean",
+                                "description": "Whether to search subdirectories recursively",
+                                "default": True
                             },
                             "max_results": {
                                 "type": "integer",
@@ -231,18 +251,131 @@ class DocumentSearchMCPServer:
                         },
                         "required": ["file_path"]
                     }
+                ),
+                types.Tool(
+                    name="parse_query_intent",
+                    description="Parse natural language query and extract structured intent with entities and constraints",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Natural language query to parse"
+                            },
+                            "include_detailed_analysis": {
+                                "type": "boolean",
+                                "description": "Include detailed LLM analysis",
+                                "default": True
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                ),
+                types.Tool(
+                    name="analyze_search_intent",
+                    description="Focused analysis for search intent extraction and search optimization",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Natural language query to analyze for search"
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                ),
+                types.Tool(
+                    name="expand_query_terms",
+                    description="Generate expanded search terms and semantic concepts for better search recall",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Original search query to expand"
+                            }
+                        },
+                        "required": ["query"]
+                    }
+                ),
+                types.Tool(
+                    name="semantic_search_documents",
+                    description="Search documents using semantic similarity",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Search query string"
+                            },
+                            "directory_path": {
+                                "type": "string",
+                                "description": "Directory to search"
+                            },
+                            "top_k": {
+                                "type": "integer",
+                                "description": "Number of top results to return",
+                                "default": 10
+                            },
+                            "search_type": {
+                                "type": "string",
+                                "enum": ["semantic", "hybrid"],
+                                "description": "Type of semantic search to perform",
+                                "default": "hybrid"
+                            }
+                        },
+                        "required": ["query", "directory_path"]
+                    }
+                ),
+                types.Tool(
+                    name="index_documents_semantic",
+                    description="Index documents for semantic search",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "directory_path": {
+                                "type": "string",
+                                "description": "Directory containing documents to index"
+                            },
+                            "file_types": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "File extensions to include in indexing"
+                            },
+                            "force_reindex": {
+                                "type": "boolean",
+                                "description": "Force reindexing of all documents",
+                                "default": False
+                            }
+                        },
+                        "required": ["directory_path"]
+                    }
+                ),
+                types.Tool(
+                    name="get_semantic_search_stats",
+                    description="Get semantic search engine statistics",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {},
+                        "required": []
+                    }
                 )
             ]
+            self.logger.info(f"Returning {len(tools)} tools from list_tools handler")
+            return tools
         
         # Register tool execution handlers
         @self.server.call_tool()
         async def call_tool(name: str, arguments: dict) -> List[types.TextContent]:
             """Handle tool calls."""
+            self.logger.info(f"Executing tool: {name} with args: {list(arguments.keys())}")
             try:
                 if name == "discover_documents":
                     result = await self.discovery_tool.discover_documents(
                         directory_path=arguments["directory_path"],
                         file_types=arguments.get("file_types"),
+                        include_subdirs=arguments.get("include_subdirs", True),
                         max_depth=arguments.get("max_depth", 10)
                     )
                     return [types.TextContent(
@@ -265,6 +398,7 @@ class DocumentSearchMCPServer:
                         query=arguments["query"],
                         directory_path=arguments["directory_path"],
                         file_types=arguments.get("file_types"),
+                        include_subdirs=arguments.get("include_subdirs", True),
                         max_results=arguments.get("max_results", 50),
                         use_ai_ranking=arguments.get("use_ai_ranking", True)
                     )
@@ -302,6 +436,64 @@ class DocumentSearchMCPServer:
                         text=json.dumps(result)
                     )]
                 
+                elif name == "parse_query_intent":
+                    result = await self.query_intent_tool.parse_query_intent(
+                        query=arguments["query"],
+                        include_detailed_analysis=arguments.get("include_detailed_analysis", True)
+                    )
+                    return [types.TextContent(
+                        type="text",
+                        text=json.dumps(result)
+                    )]
+                
+                elif name == "analyze_search_intent":
+                    result = await self.query_intent_tool.analyze_search_intent(
+                        query=arguments["query"]
+                    )
+                    return [types.TextContent(
+                        type="text",
+                        text=json.dumps(result)
+                    )]
+                
+                elif name == "expand_query_terms":
+                    result = await self.query_intent_tool.expand_query_terms(
+                        query=arguments["query"]
+                    )
+                    return [types.TextContent(
+                        type="text",
+                        text=json.dumps(result)
+                    )]
+                
+                elif name == "semantic_search_documents":
+                    result = await self._semantic_search_documents(
+                        query=arguments["query"],
+                        directory_path=arguments["directory_path"],
+                        top_k=arguments.get("top_k", 10),
+                        search_type=arguments.get("search_type", "hybrid")
+                    )
+                    return [types.TextContent(
+                        type="text",
+                        text=json.dumps(result)
+                    )]
+                
+                elif name == "index_documents_semantic":
+                    result = await self._index_documents_semantic(
+                        directory_path=arguments["directory_path"],
+                        file_types=arguments.get("file_types"),
+                        force_reindex=arguments.get("force_reindex", False)
+                    )
+                    return [types.TextContent(
+                        type="text",
+                        text=json.dumps(result)
+                    )]
+                
+                elif name == "get_semantic_search_stats":
+                    result = self._get_semantic_search_stats()
+                    return [types.TextContent(
+                        type="text",
+                        text=json.dumps(result)
+                    )]
+                
                 else:
                     raise ValueError(f"Unknown tool: {name}")
                     
@@ -313,6 +505,172 @@ class DocumentSearchMCPServer:
                 )]
         
         self.logger.info("Registered all MCP tools")
+    
+    async def _semantic_search_documents(self, query: str, directory_path: str, 
+                                       top_k: int = 10, search_type: str = "hybrid") -> Dict[str, Any]:
+        """Perform semantic search on documents."""
+        try:
+            # First discover documents in directory
+            documents = await self.discovery_tool.discover_documents(
+                directory_path=directory_path,
+                file_types=None,  # Use default file types
+                include_subdirs=True,
+                max_depth=10
+            )
+            
+            if not documents:
+                return {
+                    "success": False,
+                    "error": "No documents found in directory",
+                    "results": []
+                }
+            
+            # Extract text content for semantic indexing if not already done
+            document_contents = []
+            for doc_path in documents:
+                try:
+                    content_result = await self.extraction_tool.extract_text_content(
+                        file_path=doc_path,
+                        include_metadata=True
+                    )
+                    if content_result.get("success", False):
+                        document_contents.append({
+                            'path': doc_path,
+                            'content': content_result.get('content', ''),
+                            'metadata': content_result.get('metadata', {})
+                        })
+                except Exception as e:
+                    self.logger.warning(f"Failed to extract content from {doc_path}: {e}")
+                    continue
+            
+            if not document_contents:
+                return {
+                    "success": False,
+                    "error": "No valid documents with extractable content",
+                    "results": []
+                }
+            
+            # Index documents if needed
+            index_success = self.semantic_engine.index_documents(document_contents)
+            if not index_success:
+                return {
+                    "success": False,
+                    "error": "Failed to index documents for semantic search",
+                    "results": []
+                }
+            
+            # Perform search based on type
+            if search_type == "semantic":
+                search_results = self.semantic_engine.semantic_search(query, top_k)
+            else:  # hybrid
+                search_results = self.semantic_engine.hybrid_search(query, top_k)
+            
+            # Convert results to serializable format
+            serialized_results = [result.to_dict() for result in search_results]
+            
+            return {
+                "success": True,
+                "query": query,
+                "search_type": search_type,
+                "total_indexed": len(document_contents),
+                "results": serialized_results,
+                "semantic_engine_stats": self.semantic_engine.get_stats()
+            }
+            
+        except Exception as e:
+            self.logger.error(f"Semantic search failed: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "results": []
+            }
+    
+    async def _index_documents_semantic(self, directory_path: str, 
+                                      file_types: Optional[List[str]] = None,
+                                      force_reindex: bool = False) -> Dict[str, Any]:
+        """Index documents for semantic search."""
+        try:
+            # Discover documents
+            documents = await self.discovery_tool.discover_documents(
+                directory_path=directory_path,
+                file_types=file_types,
+                include_subdirs=True,
+                max_depth=10
+            )
+            
+            if not documents:
+                return {
+                    "success": False,
+                    "error": "No documents found to index",
+                    "indexed_count": 0
+                }
+            
+            # Extract content for indexing
+            document_contents = []
+            failed_extractions = []
+            
+            for doc_path in documents:
+                try:
+                    content_result = await self.extraction_tool.extract_text_content(
+                        file_path=doc_path,
+                        include_metadata=True
+                    )
+                    if content_result.get("success", False):
+                        document_contents.append({
+                            'path': doc_path,
+                            'content': content_result.get('content', ''),
+                            'metadata': content_result.get('metadata', {})
+                        })
+                    else:
+                        failed_extractions.append(doc_path)
+                except Exception as e:
+                    self.logger.warning(f"Failed to extract content from {doc_path}: {e}")
+                    failed_extractions.append(doc_path)
+                    continue
+            
+            # Index documents
+            index_success = self.semantic_engine.index_documents(
+                document_contents, 
+                force_reindex=force_reindex
+            )
+            
+            if index_success:
+                return {
+                    "success": True,
+                    "indexed_count": len(document_contents),
+                    "failed_extractions": failed_extractions,
+                    "total_discovered": len(documents),
+                    "semantic_engine_stats": self.semantic_engine.get_stats()
+                }
+            else:
+                return {
+                    "success": False,
+                    "error": "Failed to index documents",
+                    "indexed_count": 0
+                }
+                
+        except Exception as e:
+            self.logger.error(f"Document indexing failed: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "indexed_count": 0
+            }
+    
+    def _get_semantic_search_stats(self) -> Dict[str, Any]:
+        """Get semantic search engine statistics."""
+        try:
+            return {
+                "success": True,
+                "stats": self.semantic_engine.get_stats()
+            }
+        except Exception as e:
+            self.logger.error(f"Failed to get semantic search stats: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "stats": {}
+            }
     
     async def run(self):
         """Start the MCP server using stdio transport."""

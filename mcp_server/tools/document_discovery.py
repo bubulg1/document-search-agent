@@ -24,6 +24,7 @@ class DocumentDiscoveryTool:
         self,
         directory_path: str,
         file_types: List[str] = None,
+        include_subdirs: bool = True,
         max_depth: int = 10
     ) -> List[Dict[str, Any]]:
         """Discover documents in directory recursively.
@@ -31,6 +32,7 @@ class DocumentDiscoveryTool:
         Args:
             directory_path: Root directory to search
             file_types: List of extensions (e.g., ['.docx', '.pdf'])
+            include_subdirs: Whether to search subdirectories recursively
             max_depth: Maximum recursion depth
             
         Returns:
@@ -60,6 +62,7 @@ class DocumentDiscoveryTool:
                     self._discover_sync,
                     root_path,
                     file_types,
+                    include_subdirs,
                     max_depth
                 )
             
@@ -74,12 +77,13 @@ class DocumentDiscoveryTool:
         self,
         root_path: Path,
         file_types: Optional[List[str]],
+        include_subdirs: bool,
         max_depth: int
     ) -> List[Dict[str, Any]]:
         """Synchronous document discovery implementation."""
         documents = []
         
-        for file_path in self._walk_directory(root_path, max_depth):
+        for file_path in self._walk_directory(root_path, include_subdirs, max_depth):
             try:
                 # Check file extension
                 if file_types and file_path.suffix.lower() not in file_types:
@@ -112,7 +116,7 @@ class DocumentDiscoveryTool:
         
         return documents
     
-    def _walk_directory(self, root_path: Path, max_depth: int) -> List[Path]:
+    def _walk_directory(self, root_path: Path, include_subdirs: bool, max_depth: int) -> List[Path]:
         """Walk directory tree with depth limit and exclusions."""
         files = []
         
@@ -128,8 +132,8 @@ class DocumentDiscoveryTool:
                     
                     if item.is_file():
                         files.append(item)
-                    elif item.is_dir():
-                        # Recursively walk subdirectory
+                    elif item.is_dir() and include_subdirs:
+                        # Recursively walk subdirectory only if include_subdirs is True
                         _recursive_walk(item, current_depth + 1)
                         
             except (PermissionError, OSError) as e:
